@@ -66,7 +66,7 @@ use std::{
     fmt::{self, Formatter},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -99,6 +99,35 @@ pub struct Connected {
     pub(super) is_proxied: bool,
     pub(super) extra: Option<Extra>,
     pub(super) poisoned: PoisonPill,
+    pub(super) shared: SharedConnection,
+}
+
+/// The HTTP/2 connection an answer came over, in the extensions of that answer. The pool gives it to
+/// other requests too, and what one answer leaves unread takes from the window they all share.
+#[derive(Clone, Debug, Default)]
+pub struct SharedConnection(Arc<AtomicUsize>);
+
+impl SharedConnection {
+    /// Until the returned value is dropped, the pool gives this connection to no further request.
+    /// Those that are on it already go on.
+    pub fn set_aside(&self) -> SetAside {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        SetAside(self.0.clone())
+    }
+
+    pub(super) fn is_set_aside(&self) -> bool {
+        self.0.load(Ordering::Relaxed) > 0
+    }
+}
+
+/// See [`SharedConnection::set_aside`].
+#[derive(Debug)]
+pub struct SetAside(Arc<AtomicUsize>);
+
+impl Drop for SetAside {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 #[derive(Clone)]
@@ -155,6 +184,7 @@ impl Connected {
             is_proxied: false,
             extra: None,
             poisoned: PoisonPill::healthy(),
+            shared: SharedConnection::default(),
         }
     }
 
@@ -232,6 +262,7 @@ impl Connected {
             is_proxied: self.is_proxied,
             extra: self.extra.clone(),
             poisoned: self.poisoned.clone(),
+            shared: self.shared.clone(),
         }
     }
 }

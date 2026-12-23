@@ -347,7 +347,7 @@ pub use self::{
         AlpnProtos, AlpsProtos, CertStore, CertStoreBuilder, Identity, TlsConfig, TlsInfo,
         TlsVersion,
     },
-    util::client::{Dst, Http1Builder, Http2Builder},
+    util::client::{Dst, Http1Builder, Http2Builder, SetAside, SharedConnection},
 };
 
 mod client;

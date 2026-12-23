@@ -35,6 +35,8 @@ pub struct Pool<T, K: Key> {
 // See https://github.com/hyperium/hyper/issues/1429
 pub trait Poolable: Unpin + Send + Sized + 'static {
     fn is_open(&self) -> bool;
+    /// Stays in the pool, and is given to nobody for now.
+    fn is_set_aside(&self) -> bool;
     /// Reserve this connection.
     ///
     /// Allows for HTTP/2 to return a shared reservation.
@@ -264,7 +266,8 @@ struct IdlePopper<'a, T, K> {
 
 impl<'a, T: Poolable + 'a, K: Debug> IdlePopper<'a, T, K> {
     fn pop(self, expiration: &Expiration) -> Option<Idle<T>> {
-        while let Some(entry) = self.list.pop() {
+        while let Some(last) = self.list.iter().rposition(|e| !e.value.is_set_aside()) {
+            let entry = self.list.remove(last);
             // If the connection has been closed, or is older than our idle
             // timeout, simply drop it and keep looking...
             if !entry.value.is_open() {
@@ -305,9 +308,12 @@ impl<'a, T: Poolable + 'a, K: Debug> IdlePopper<'a, T, K> {
 
 impl<T: Poolable, K: Key> PoolInner<T, K> {
     fn put(&mut self, key: K, value: T, __pool_ref: &Arc<Mutex<PoolInner<T, K>>>) {
-        if value.can_share() && self.idle.contains(&key) {
-            trace!("put; existing idle HTTP/2 connection for {:?}", key);
-            return;
+        if value.can_share() {
+            let idle = self.idle.peek(&key);
+            if idle.is_some_and(|list| list.iter().any(|e| !e.value.is_set_aside())) {
+                trace!("put; existing idle HTTP/2 connection for {:?}", key);
+                return;
+            }
         }
         trace!("put; add idle connection for {:?}", key);
         let mut remove_waiters = false;
@@ -610,26 +616,15 @@ impl<T: Poolable, K: Key> Checkout<T, K> {
         let entry = {
             let mut inner = self.pool.inner.as_ref()?.lock();
             let expiration = Expiration::new(inner.timeout);
-            let maybe_entry = inner.idle.get_mut(&self.key).and_then(|list| {
+            let taken = inner.idle.get_mut(&self.key).map(|list| {
                 trace!("take? {:?}: expiration = {:?}", self.key, expiration.0);
-                // A block to end the mutable borrow on list,
-                // so the map below can check is_empty()
-                {
-                    let popper = IdlePopper {
-                        key: &self.key,
-                        list,
-                    };
-                    popper.pop(&expiration)
-                }
-                .map(|e| (e, list.is_empty()))
+                let popper = IdlePopper {
+                    key: &self.key,
+                    list,
+                };
+                (popper.pop(&expiration), list.is_empty())
             });
-
-            let (entry, empty) = if let Some((e, empty)) = maybe_entry {
-                (Some(e), empty)
-            } else {
-                // No entry found means nuke the list for sure.
-                (None, true)
-            };
+            let (entry, empty) = taken.unwrap_or((None, true));
             if empty {
                 //TODO: This could be done with the HashMap::entry API instead.
                 inner.idle.pop(&self.key);

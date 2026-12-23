@@ -26,6 +26,7 @@ use std::{
 
 use common::{Exec, Lazy, lazy as hyper_lazy, timer};
 use connect::{Alpn, Connect, Connected, Connection, capture::CaptureConnectionExtension};
+pub use connect::{SetAside, SharedConnection};
 pub use dst::Dst;
 use futures_util::future::{self, Either, FutureExt, TryFutureExt};
 use http::uri::Scheme;
@@ -349,6 +350,10 @@ where
         // If the Connector included 'extra' info, add to Response...
         if let Some(extra) = &pooled.conn_info.extra {
             extra.set(res.extensions_mut());
+        }
+
+        if pooled.is_http2() {
+            res.extensions_mut().insert(pooled.conn_info.shared.clone());
         }
 
         // If pooled is HTTP/2, we can toss this reference immediately.
@@ -794,6 +799,10 @@ where
 {
     fn is_open(&self) -> bool {
         !self.is_poisoned() && self.is_ready()
+    }
+
+    fn is_set_aside(&self) -> bool {
+        self.conn_info.shared.is_set_aside()
     }
 
     fn reserve(self) -> pool::Reservation<Self> {
