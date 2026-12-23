@@ -128,6 +128,7 @@ impl ConnectorBuilder {
         tls_info: bool,
     ) -> ConnectorBuilder {
         http.enforce_http(false);
+        http.set_nodelay(nodelay);
         ConnectorBuilder {
             http,
             tls,
