@@ -114,6 +114,7 @@ struct Config {
     tcp_keepalive: Option<Duration>,
     tcp_keepalive_interval: Option<Duration>,
     tcp_keepalive_retries: Option<u32>,
+    tcp_buffer_size: Option<usize>,
     #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
     tcp_user_timeout: Option<Duration>,
     proxies: Vec<Proxy>,
@@ -209,6 +210,7 @@ impl ClientBuilder {
                 tcp_keepalive: Some(Duration::from_secs(15)),
                 tcp_keepalive_interval: Some(Duration::from_secs(15)),
                 tcp_keepalive_retries: Some(3),
+                tcp_buffer_size: None,
                 #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
                 tcp_user_timeout: Some(Duration::from_secs(30)),
                 proxies: Vec::new(),
@@ -292,6 +294,8 @@ impl ClientBuilder {
             http.set_connect_timeout(config.connect_timeout);
             http.set_keepalive_interval(config.tcp_keepalive_interval);
             http.set_keepalive_retries(config.tcp_keepalive_retries);
+            http.set_recv_buffer_size(config.tcp_buffer_size);
+            http.set_send_buffer_size(config.tcp_buffer_size);
             #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
             http.set_tcp_user_timeout(config.tcp_user_timeout);
 
@@ -1001,6 +1005,13 @@ impl ClientBuilder {
         C: Into<Option<u32>>,
     {
         self.config.tcp_keepalive_retries = retries.into();
+        self
+    }
+
+    /// Set `SO_RCVBUF` and `SO_SNDBUF` on every socket that is dialed.
+    #[inline]
+    pub fn tcp_buffer_size(mut self, size: impl Into<Option<usize>>) -> ClientBuilder {
+        self.config.tcp_buffer_size = size.into();
         self
     }
 
