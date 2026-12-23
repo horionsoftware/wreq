@@ -308,13 +308,6 @@ impl<'a, T: Poolable + 'a, K: Debug> IdlePopper<'a, T, K> {
 
 impl<T: Poolable, K: Key> PoolInner<T, K> {
     fn put(&mut self, key: K, value: T, __pool_ref: &Arc<Mutex<PoolInner<T, K>>>) {
-        if value.can_share() {
-            let idle = self.idle.peek(&key);
-            if idle.is_some_and(|list| list.iter().any(|e| !e.value.is_set_aside())) {
-                trace!("put; existing idle HTTP/2 connection for {:?}", key);
-                return;
-            }
-        }
         trace!("put; add idle connection for {:?}", key);
         let mut remove_waiters = false;
         let mut value = Some(value);
@@ -358,7 +351,13 @@ impl<T: Poolable, K: Key> PoolInner<T, K> {
                     let idle_list = self
                         .idle
                         .get_or_insert_mut(key.clone(), Vec::<Idle<T>>::default);
-                    if self.max_idle_per_host <= idle_list.len() {
+                    let free = idle_list.iter().filter(|e| !e.value.is_set_aside()).count();
+                    // after the waiters: one that came while all were set aside has nobody else to serve it
+                    if value.can_share() && free > 0 {
+                        trace!("put; existing idle HTTP/2 connection for {:?}", key);
+                        return;
+                    }
+                    if self.max_idle_per_host <= free {
                         trace!("max idle per host for {:?}, dropping connection", key);
                         return;
                     }
