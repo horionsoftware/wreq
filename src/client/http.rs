@@ -294,8 +294,7 @@ impl ClientBuilder {
             http.set_connect_timeout(config.connect_timeout);
             http.set_keepalive_interval(config.tcp_keepalive_interval);
             http.set_keepalive_retries(config.tcp_keepalive_retries);
-            http.set_recv_buffer_size(config.tcp_buffer_size);
-            http.set_send_buffer_size(config.tcp_buffer_size);
+            http.set_buffer_size(config.tcp_buffer_size);
             #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
             http.set_tcp_user_timeout(config.tcp_user_timeout);
 
@@ -1008,7 +1007,7 @@ impl ClientBuilder {
         self
     }
 
-    /// Set `SO_RCVBUF` and `SO_SNDBUF` on every socket that is dialed.
+    /// Set `SO_RCVBUF` and `SO_SNDBUF` on every socket once it is connected, so its SYN stays the kernel's own.
     #[inline]
     pub fn tcp_buffer_size(mut self, size: impl Into<Option<usize>>) -> ClientBuilder {
         self.config.tcp_buffer_size = size.into();

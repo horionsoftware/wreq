@@ -82,6 +82,7 @@ struct Config {
     reuse_address: bool,
     send_buffer_size: Option<usize>,
     recv_buffer_size: Option<usize>,
+    buffer_size: Option<usize>,
     #[cfg(any(
         target_os = "android",
         target_os = "fuchsia",
@@ -249,6 +250,7 @@ impl<R> HttpConnector<R> {
                 reuse_address: false,
                 send_buffer_size: None,
                 recv_buffer_size: None,
+                buffer_size: None,
                 #[cfg(any(
                     target_os = "android",
                     target_os = "fuchsia",
@@ -323,6 +325,12 @@ impl<R> HttpConnector<R> {
     #[inline]
     pub fn set_recv_buffer_size(&mut self, size: Option<usize>) {
         self.config_mut().recv_buffer_size = size;
+    }
+
+    /// Sets SO_RCVBUF and SO_SNDBUF once the socket is connected. Before, the first would also set the window scale of the SYN.
+    #[inline]
+    pub fn set_buffer_size(&mut self, size: Option<usize>) {
+        self.config_mut().buffer_size = size;
     }
 
     /// Set that all sockets are bound to the configured address before connection.
@@ -557,6 +565,13 @@ where
 
         if let Err(e) = sock.set_nodelay(config.nodelay) {
             warn!("tcp set_nodelay error: {}", e);
+        }
+
+        if let Some(size) = config.buffer_size {
+            let kernel = socket2::SockRef::from(&sock);
+            if let Err(e) = kernel.set_recv_buffer_size(size).and_then(|()| kernel.set_send_buffer_size(size)) {
+                warn!("tcp set_buffer_size error: {}", e);
+            }
         }
 
         Ok(TokioIo::new(sock))
